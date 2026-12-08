@@ -1,0 +1,64 @@
+# Builds the site on every PR and deploys to Cloudflare Workers.
+# - main → production worker (studio.stormhacks.com)
+# - other branches → preview worker (stormhacks26-<branch>.sfusurge.workers.dev)
+# - PRs → build + dry-run only (no deploy)
+name: Deploy to Cloudflare Workers
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Only one run per branch: a newer push cancels an in-flight deploy.
+concurrency:
+  group: cloudflare-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # Catches config/bundle problems on PRs without needing Cloudflare credentials.
+      - name: Validate Worker bundle
+        run: npx wrangler deploy --dry-run --outdir .wrangler/dry-run
+
+      - name: Deploy to Cloudflare Workers (production)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Slugify branch name
+        if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'
+        id: slug
+        run: echo "name=$(echo '${{ github.ref_name }}' | tr '/' '-' | tr '_' '-' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+
+      - name: Deploy to Cloudflare Workers (preview)
+        if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --name stormhacks26-${{ steps.slug.outputs.name }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
