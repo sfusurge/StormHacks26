@@ -2,5 +2,6 @@
 /.idea/
 /pnpm-lock.yaml
 /dist/
+/.wrangler/
 .DS_Store
 *.glb.bak
